@@ -5,7 +5,11 @@ from unittest.mock import Mock
 
 from bleak.exc import BleakError
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_info
 from syrupy.assertion import SnapshotAssertion
 from togrill_bluetooth.client import Client
@@ -25,10 +29,12 @@ from homeassistant.components.number import (
     NumberService,
     NumberServiceArgument,
 )
-from homeassistant.const import Platform, TargetKey
+from homeassistant.components.togrill.coordinator import SCAN_INTERVAL
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from . import TOGRILL_SERVICE_INFO, setup_entry
 
@@ -453,6 +459,7 @@ async def test_set_number_write_timeout(
     mock_entry: MockConfigEntry,
     mock_client: Mock,
     mock_client_class: Mock,
+    caplog: pytest.LogCaptureFixture,
     disconnect_error: Exception | None,
 ) -> None:
     """Test that a write that times out connects again."""
@@ -461,6 +468,8 @@ async def test_set_number_write_timeout(
 
     await setup_entry(hass, mock_entry, [Platform.NUMBER])
 
+    entity_id = "number.pro_05_probe_1_target_temperature"
+
     mock_client.mocked_notify(
         PacketA8Notify(
             probe=1,
@@ -468,8 +477,8 @@ async def test_set_number_write_timeout(
             temperature_1=50.0,
         ),
     )
-    mock_client.write.side_effect = [TimeoutError, None, None]
-    mock_client.disconnect.side_effect = disconnect_error
+    mock_client.write.side_effect = TimeoutError
+    mock_client.mocked_disconnect_error = disconnect_error
 
     with pytest.raises(
         HomeAssistantError, match="Communication failed with the device"
@@ -481,15 +490,28 @@ async def test_set_number_write_timeout(
                 NumberServiceArgument.VALUE: 100,
             },
             target={
-                TargetKey.ENTITY_ID: "number.pro_05_probe_1_target_temperature",
+                TargetKey.ENTITY_ID: entity_id,
             },
             blocking=True,
         )
     await hass.async_block_till_done()
 
-    mock_client.disconnect.assert_awaited_once()
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+    assert "ToGrill is unavailable: Device was disconnected" in caplog.text
+
+    mock_client.write.side_effect = None
+    mock_client.mocked_disconnect_error = None
+
+    async_fire_time_changed(hass, dt_util.utcnow() + SCAN_INTERVAL)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "50.0"
+    assert "Fetching ToGrill data recovered" in caplog.text
     assert mock_client_class.connect.await_count == 2
-    mock_client.disconnect.side_effect = None
 
 
 async def test_set_number_timeout_after_reconnect(
@@ -533,6 +555,7 @@ async def test_set_number_timeout_after_reconnect(
             blocking=True,
         )
 
+    mock_client.disconnect.assert_not_awaited()
     new_client.disconnect.assert_not_awaited()
 
 

@@ -73,6 +73,7 @@ def mock_client(enable_bluetooth: None, mock_client_class: Mock) -> Generator[Mo
 
     client_object = Mock(spec=Client)
     client_object.mocked_notify = None
+    client_object.mocked_disconnect_error = None
 
     async def _connect(
         address: str,
@@ -80,17 +81,21 @@ def mock_client(enable_bluetooth: None, mock_client_class: Mock) -> Generator[Mo
         disconnected_callback: Callable[[], None] | None = None,
     ) -> Mock:
         client_object.mocked_notify = callback
-        if disconnected_callback:
+        client_object.is_connected = True
 
-            def _disconnected_callback():
-                client_object.is_connected = False
+        def _disconnected_callback():
+            client_object.is_connected = False
+            if disconnected_callback:
                 disconnected_callback()
 
-            client_object.mocked_disconnected_callback = _disconnected_callback
+        client_object.mocked_disconnected_callback = _disconnected_callback
         return client_object
 
     async def _disconnect() -> None:
-        pass
+        if client_object.is_connected:
+            client_object.mocked_disconnected_callback()
+        if client_object.mocked_disconnect_error:
+            raise client_object.mocked_disconnect_error
 
     async def _request(packet_type: type[Packet]) -> None:
         if packet_type is PacketA0Notify:

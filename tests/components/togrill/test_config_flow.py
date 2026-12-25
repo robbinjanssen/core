@@ -134,7 +134,7 @@ async def test_failed_read(
     assert result["step_id"] == "user"
 
     mock_client.read.side_effect = error
-    mock_client.disconnect.side_effect = disconnect_error
+    mock_client.mocked_disconnect_error = disconnect_error
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],

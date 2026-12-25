@@ -29,7 +29,6 @@ from homeassistant.components.togrill.coordinator import SCAN_INTERVAL
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.update_coordinator import REQUEST_REFRESH_DEFAULT_COOLDOWN
 from homeassistant.util import dt as dt_util
 
 from . import TOGRILL_SERVICE_INFO, setup_entry
@@ -169,6 +168,7 @@ async def test_device_not_responding(
     mock_entry: MockConfigEntry,
     mock_client: Mock,
     mock_client_class: Mock,
+    caplog: pytest.LogCaptureFixture,
     disconnect_error: Exception | None,
 ) -> None:
     """Test that a device that stops responding is connected to again."""
@@ -183,7 +183,7 @@ async def test_device_not_responding(
     assert state.state == "0"
 
     mock_client.write.side_effect = TimeoutError
-    mock_client.disconnect.side_effect = disconnect_error
+    mock_client.mocked_disconnect_error = disconnect_error
 
     async_fire_time_changed(hass, dt_util.utcnow() + SCAN_INTERVAL)
     await hass.async_block_till_done()
@@ -191,16 +191,11 @@ async def test_device_not_responding(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_UNAVAILABLE
+    assert "ToGrill is unavailable: Device did not respond" in caplog.text
     mock_client.disconnect.assert_awaited_once()
 
-    async_fire_time_changed(
-        hass, dt_util.utcnow() + timedelta(seconds=REQUEST_REFRESH_DEFAULT_COOLDOWN)
-    )
-    await hass.async_block_till_done()
-    assert mock_client_class.connect.await_count == 1
-
     mock_client.write.side_effect = None
-    mock_client.disconnect.side_effect = None
+    mock_client.mocked_disconnect_error = None
 
     async_fire_time_changed(hass, dt_util.utcnow() + SCAN_INTERVAL)
     await hass.async_block_till_done()
@@ -208,6 +203,7 @@ async def test_device_not_responding(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "0"
+    assert "Fetching ToGrill data recovered" in caplog.text
     assert mock_client_class.connect.await_count == 2
 
 

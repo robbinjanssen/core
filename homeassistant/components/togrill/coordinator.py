@@ -184,19 +184,13 @@ class ToGrillCoordinator(DataUpdateCoordinator[dict[tuple[int, int | None], Pack
         self.client = None
 
     async def async_disconnect(self, client: Client) -> None:
-        """Disconnect a client, so that the next update connects again."""
+        """Disconnect the client, unless a newer one has replaced it."""
         if self.client is not client:
             return
-        self.client = None
         try:
             await client.disconnect()
         except BleakError, TimeoutError:
             self.logger.debug("Failed to disconnect", exc_info=True)
-
-    @callback
-    def async_schedule_refresh(self) -> None:
-        """Schedule a refresh, so that the device is connected again."""
-        self._debounced_refresh.async_schedule_call()
 
     async def _get_connected_client(self) -> Client:
         if self.client:
@@ -226,10 +220,10 @@ class ToGrillCoordinator(DataUpdateCoordinator[dict[tuple[int, int | None], Pack
     async def _async_update_data(self) -> dict[tuple[int, int | None], Packet]:
         """Poll the device."""
         if self.client and not self.client.is_connected:
-            await self.client.disconnect()
+            await self.async_disconnect(self.client)
             self.client = None
             self._debounced_refresh.async_schedule_call()
-            raise DeviceFailed("Device was disconnected")
+            raise UpdateFailedUnreachable("Device was disconnected")
 
         try:
             client = await self._get_connected_client()
@@ -247,6 +241,7 @@ class ToGrillCoordinator(DataUpdateCoordinator[dict[tuple[int, int | None], Pack
             raise DeviceFailed(f"Device failed {exc}") from exc
         except TimeoutError as exc:
             await self.async_disconnect(client)
+            self.client = None
             raise UpdateFailedUnreachable("Device did not respond") from exc
         return self.data
 
